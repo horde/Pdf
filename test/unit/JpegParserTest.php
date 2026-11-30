@@ -60,7 +60,6 @@ class JpegParserTest extends TestCase
 
         $path = tempnam(sys_get_temp_dir(), 'horde_pdf_test_') . '.jpg';
         imagejpeg($img, $path, 75);
-        imagedestroy($img);
 
         return $path;
     }

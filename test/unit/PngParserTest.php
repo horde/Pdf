@@ -22,7 +22,6 @@ class PngParserTest extends TestCase
         imagefill($img, 0, 0, imagecolorallocate($img, 255, 0, 0));
         $path = tempnam(sys_get_temp_dir(), 'horde_pdf_png_') . '.png';
         imagepng($img, $path);
-        imagedestroy($img);
 
         try {
             $xobj = PngParser::parseFile($path);
@@ -51,7 +50,6 @@ class PngParserTest extends TestCase
         imagecolorallocate($img, 128, 128, 128);
         $path = tempnam(sys_get_temp_dir(), 'horde_pdf_png_gray_') . '.png';
         imagepng($img, $path);
-        imagedestroy($img);
 
         try {
             $xobj = PngParser::parseFile($path);

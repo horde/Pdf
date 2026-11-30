@@ -611,7 +611,6 @@ class FeatureParityTest extends TestCase
         imagefill($img, 0, 0, imagecolorallocate($img, 255, 0, 0));
         $path = tempnam(sys_get_temp_dir(), 'horde_pdf_parity_') . '.jpg';
         imagejpeg($img, $path, 75);
-        imagedestroy($img);
 
         try {
             $image = JpegParser::parseFile($path);
