@@ -59,28 +59,28 @@ final class PdfWriter
     /** @var array<int, int> Font counter per page for local names */
     private array $fontCounters = [];
 
-    /** @var array<int, array<string, string>> pdfName → local name per page */
+    /** @var array<int, array<string, string>> pdfName -> local name per page */
     private array $fontNameMaps = [];
 
-    /** @var array<int, array<string, Font>> localName → Font per page */
+    /** @var array<int, array<string, Font>> localName -> Font per page */
     private array $fontMaps = [];
 
     /** @var array<int, int> Image counter per page */
     private array $imageCounters = [];
 
-    /** @var array<int, array<int, string>> object_id → local name per page */
+    /** @var array<int, array<int, string>> object_id -> local name per page */
     private array $imageNameMaps = [];
 
-    /** @var array<int, array<string, ImageXObject>> localName → ImageXObject per page */
+    /** @var array<int, array<string, ImageXObject>> localName -> ImageXObject per page */
     private array $imageMaps = [];
 
     /** @var array<int, int> Form counter per page */
     private array $formCounters = [];
 
-    /** @var array<int, array<int, string>> object_id → local name per page */
+    /** @var array<int, array<int, string>> object_id -> local name per page */
     private array $formNameMaps = [];
 
-    /** @var array<int, array<string, FormXObject>> localName → FormXObject per page */
+    /** @var array<int, array<string, FormXObject>> localName -> FormXObject per page */
     private array $formMaps = [];
 
     /** @var array<int, Orientation> */
@@ -89,11 +89,53 @@ final class PdfWriter
     /** @var array<int, int> ExtGState counter per page */
     private array $gsCounters = [];
 
-    /** @var array<int, array<string, string>> key → local name per page */
+    /** @var array<int, array<string, string>> key -> local name per page */
     private array $gsKeyMaps = [];
 
-    /** @var array<int, array<string, ExtGState>> localName → ExtGState per page */
+    /** @var array<int, array<string, ExtGState>> localName -> ExtGState per page */
     private array $gsMaps = [];
+
+    /** @var array<int, int> Shading counter per page */
+    private array $shadingCounters = [];
+
+    /** @var array<int, array<int, string>> object_id -> local name per page */
+    private array $shadingNameMaps = [];
+
+    /** @var array<int, array<string, Shading>> localName -> Shading per page */
+    private array $shadingMaps = [];
+
+    /** @var array<int, int> Tiling pattern counter per page */
+    private array $patternCounters = [];
+
+    /** @var array<int, array<int, string>> object_id -> local name per page */
+    private array $patternNameMaps = [];
+
+    /** @var array<int, array<string, TilingPattern>> localName -> pattern per page */
+    private array $patternMaps = [];
+
+    /** @var array<int, int> Color space counter per page */
+    private array $colorSpaceCounters = [];
+
+    /** @var array<int, array<int, string>> object_id -> local name per page */
+    private array $colorSpaceNameMaps = [];
+
+    /** @var array<int, array<string, ColorSpace>> localName -> color space per page */
+    private array $colorSpaceMaps = [];
+
+    /** @var array<int, int> Optional content property counter per page */
+    private array $optionalContentCounters = [];
+
+    /** @var array<int, array<int, string>> object_id -> property name per page */
+    private array $optionalContentNameMaps = [];
+
+    /** @var array<int, array<string, OptionalContentGroup|OptionalContentMembership>> */
+    private array $optionalContentMaps = [];
+
+    /** @var array<int, int> */
+    private array $layerDepths = [];
+
+    /** @var array<string, OptionalContentGroup> */
+    private array $layers = [];
 
     private bool $inFooter = false;
     private ?HeaderFooterHandler $headerFooter;
@@ -114,10 +156,13 @@ final class PdfWriter
     /** @var array<int, array<int, array{x: float, y: float, w: float, h: float, target: int|string}>> Annotations per page */
     private array $pageLinks = [];
 
-    /** @var array<string, array<int, true>> PostScript name → set of codepoints */
+    /** @var array<int, array<int, Annotation>> */
+    private array $pageAnnotations = [];
+
+    /** @var array<string, array<int, true>> PostScript name -> set of codepoints */
     private array $deferredFontChars = [];
 
-    /** @var array<string, DeferredFont> PostScript name → DeferredFont instance */
+    /** @var array<string, DeferredFont> PostScript name -> DeferredFont instance */
     private array $deferredFonts = [];
 
     /** @var array<int, int> Per-page MCID counter */
@@ -237,6 +282,19 @@ final class PdfWriter
         $this->gsCounters[$this->pageNumber] = 0;
         $this->gsKeyMaps[$this->pageNumber] = [];
         $this->gsMaps[$this->pageNumber] = [];
+        $this->shadingCounters[$this->pageNumber] = 0;
+        $this->shadingNameMaps[$this->pageNumber] = [];
+        $this->shadingMaps[$this->pageNumber] = [];
+        $this->patternCounters[$this->pageNumber] = 0;
+        $this->patternNameMaps[$this->pageNumber] = [];
+        $this->patternMaps[$this->pageNumber] = [];
+        $this->colorSpaceCounters[$this->pageNumber] = 0;
+        $this->colorSpaceNameMaps[$this->pageNumber] = [];
+        $this->colorSpaceMaps[$this->pageNumber] = [];
+        $this->optionalContentCounters[$this->pageNumber] = 0;
+        $this->optionalContentNameMaps[$this->pageNumber] = [];
+        $this->optionalContentMaps[$this->pageNumber] = [];
+        $this->layerDepths[$this->pageNumber] = 0;
         $this->mcidCounters[$this->pageNumber] = 0;
         $this->state = DocumentState::PageOpen;
 
@@ -290,17 +348,36 @@ final class PdfWriter
             foreach ($this->gsMaps[$p] as $localName => $gs) {
                 $resources->addExtGState($localName, $gs);
             }
+            foreach ($this->shadingMaps[$p] as $localName => $shading) {
+                $resources->addShading($localName, $shading);
+            }
+            foreach ($this->colorSpaceMaps[$p] as $localName => $colorSpace) {
+                $resources->addColorSpace($localName, $colorSpace);
+            }
+            foreach ($this->patternMaps[$p] as $localName => $pattern) {
+                $resources->addPattern($localName, $pattern);
+            }
+            foreach ($this->optionalContentMaps[$p] as $localName => $content) {
+                $resources->addOptionalContent($localName, $content);
+            }
 
             $cs = new ContentStream($operators, $resources);
             $orientation = $this->pageOrientations[$p];
             $mediaBox = $this->mediaBoxForOrientation($orientation);
             $page = new Page($mediaBox);
             $page->addContentStream($cs);
+            foreach ($this->pageAnnotations[$p] ?? [] as $annotation) {
+                $page->addAnnotation($annotation);
+            }
             $pageObjects[$p] = $page;
             $catalog->addPage($page);
         }
 
         $this->resolveLinks($pageObjects);
+
+        foreach ($this->layers as $group) {
+            $catalog->addOptionalContentGroup($group);
+        }
 
         if ($this->documentInfo !== null) {
             $catalog->setInfo($this->documentInfo);
@@ -575,6 +652,167 @@ final class PdfWriter
         return $this->drawColor;
     }
 
+    public function setFillColorIcc(IccColor $color): void
+    {
+        $this->setExtendedColor($color->colorSpace(), $color->toPdfFillString(...));
+    }
+
+    public function setStrokeColorIcc(IccColor $color): void
+    {
+        $this->setExtendedColor($color->colorSpace(), $color->toPdfStrokeString(...));
+    }
+
+    public function setSeparationFillColor(SeparationColor $color): void
+    {
+        $this->setExtendedColor($color->colorSpace(), $color->toPdfFillString(...));
+    }
+
+    public function setSeparationStrokeColor(SeparationColor $color): void
+    {
+        $this->setExtendedColor($color->colorSpace(), $color->toPdfStrokeString(...));
+    }
+
+    public function setDeviceNFillColor(DeviceNColor $color): void
+    {
+        $this->setExtendedColor($color->colorSpace(), $color->toPdfFillString(...));
+    }
+
+    public function setDeviceNStrokeColor(DeviceNColor $color): void
+    {
+        $this->setExtendedColor($color->colorSpace(), $color->toPdfStrokeString(...));
+    }
+
+    public function shade(Shading $shading): void
+    {
+        $localName = $this->registerShading($shading);
+        $this->out('/' . $localName . ' sh');
+    }
+
+    public function defineTilingPattern(TilingPattern $pattern): string
+    {
+        if ($this->pageNumber === 0) {
+            throw new PdfException('A page must be open before defining a tiling pattern');
+        }
+
+        $this->registerPatternColorSpace($pattern->colorSpace);
+        return $this->registerPattern($pattern);
+    }
+
+    public function defineLayer(string $name, bool $visibleByDefault = true): OptionalContentGroup
+    {
+        if (!isset($this->layers[$name])) {
+            $this->layers[$name] = new OptionalContentGroup($name, $visibleByDefault);
+        }
+
+        return $this->layers[$name];
+    }
+
+    public function beginLayer(string|OptionalContentGroup $layer): void
+    {
+        if ($this->pageNumber === 0) {
+            throw new PdfException('A page must be open before beginning a layer');
+        }
+
+        if (is_string($layer)) {
+            if (!isset($this->layers[$layer])) {
+                throw new PdfException('Unknown layer: ' . $layer);
+            }
+            $layer = $this->layers[$layer];
+        } else {
+            $this->layers[$layer->name] = $layer;
+        }
+
+        $localName = $this->registerOptionalContent($layer);
+        $this->out('/OC /' . $localName . ' BDC');
+        $this->layerDepths[$this->pageNumber]++;
+    }
+
+    public function endLayer(): void
+    {
+        if ($this->pageNumber === 0 || $this->layerDepths[$this->pageNumber] === 0) {
+            throw new PdfException('Unbalanced endLayer: no matching beginLayer');
+        }
+
+        $this->out('EMC');
+        $this->layerDepths[$this->pageNumber]--;
+    }
+
+    /**
+     * @param array<float> $baseColorComponents
+     */
+    public function setFillPattern(TilingPattern $pattern, array $baseColorComponents = []): void
+    {
+        $this->writePatternColor($pattern, $baseColorComponents, false);
+    }
+
+    /**
+     * @param array<float> $baseColorComponents
+     */
+    public function setStrokePattern(TilingPattern $pattern, array $baseColorComponents = []): void
+    {
+        $this->writePatternColor($pattern, $baseColorComponents, true);
+    }
+
+    public function linearGradient(
+        float $x0,
+        float $y0,
+        float $x1,
+        float $y1,
+        Color $startColor,
+        Color $endColor,
+        bool $extendStart = false,
+        bool $extendEnd = false,
+    ): void {
+        $colorSpace = $this->gradientColorSpace($startColor, $endColor);
+        $start = $startColor->components();
+        $end = $endColor->components();
+        [$x0, $y0] = $this->gradientPoint($x0, $y0);
+        [$x1, $y1] = $this->gradientPoint($x1, $y1);
+
+        $this->shade(new AxialShading(
+            $colorSpace,
+            $x0,
+            $y0,
+            $x1,
+            $y1,
+            new ExponentialFunction($start, $end),
+            $extendStart,
+            $extendEnd,
+        ));
+    }
+
+    public function radialGradient(
+        float $x0,
+        float $y0,
+        float $r0,
+        float $x1,
+        float $y1,
+        float $r1,
+        Color $startColor,
+        Color $endColor,
+        bool $extendStart = false,
+        bool $extendEnd = false,
+    ): void {
+        $colorSpace = $this->gradientColorSpace($startColor, $endColor);
+        $start = $startColor->components();
+        $end = $endColor->components();
+        [$x0, $y0] = $this->gradientPoint($x0, $y0);
+        [$x1, $y1] = $this->gradientPoint($x1, $y1);
+
+        $this->shade(new RadialShading(
+            $colorSpace,
+            $x0,
+            $y0,
+            $r0 * $this->scaleFactor,
+            $x1,
+            $y1,
+            $r1 * $this->scaleFactor,
+            new ExponentialFunction($start, $end),
+            $extendStart,
+            $extendEnd,
+        ));
+    }
+
     // --- Drawing ---
 
     public function setLineWidth(float $width): void
@@ -723,6 +961,96 @@ final class PdfWriter
             'h' => $h,
             'target' => $target,
         ];
+    }
+
+    public function addTextAnnotation(
+        float $x,
+        float $y,
+        float $w,
+        float $h,
+        string $contents,
+        TextAnnotationIcon $icon = TextAnnotationIcon::Note,
+        bool $open = false,
+        ?Color $color = null,
+    ): void {
+        $this->addPageAnnotation(
+            new TextAnnotation($this->annotationRectangle($x, $y, $w, $h), $contents, $icon, $open, $color),
+        );
+    }
+
+    public function addHighlightAnnotation(
+        float $x,
+        float $y,
+        float $w,
+        float $h,
+        string $contents = '',
+        ?Color $color = null,
+    ): void {
+        $rectangle = $this->annotationRectangle($x, $y, $w, $h);
+        $quadPoints = [
+            $rectangle->llx,
+            $rectangle->ury,
+            $rectangle->urx,
+            $rectangle->ury,
+            $rectangle->llx,
+            $rectangle->lly,
+            $rectangle->urx,
+            $rectangle->lly,
+        ];
+        $this->addPageAnnotation(new HighlightAnnotation($rectangle, $quadPoints, $contents, $color));
+    }
+
+    public function addFreeTextAnnotation(
+        float $x,
+        float $y,
+        float $w,
+        float $h,
+        string $contents,
+        string $defaultAppearance = '/Helv 12 Tf 0 g',
+        FreeTextAlignment $alignment = FreeTextAlignment::Left,
+        ?Color $color = null,
+    ): void {
+        $this->addPageAnnotation(new FreeTextAnnotation(
+            $this->annotationRectangle($x, $y, $w, $h),
+            $contents,
+            $defaultAppearance,
+            $alignment,
+            $color,
+        ));
+    }
+
+    public function addStampAnnotation(
+        float $x,
+        float $y,
+        float $w,
+        float $h,
+        string $name = 'Draft',
+        string $contents = '',
+    ): void {
+        $this->addPageAnnotation(new StampAnnotation(
+            $this->annotationRectangle($x, $y, $w, $h),
+            $name,
+            $contents,
+        ));
+    }
+
+    public function addWidgetAnnotation(
+        float $x,
+        float $y,
+        float $w,
+        float $h,
+        string $fieldName,
+        string $value = '',
+        string $defaultAppearance = '/Helv 12 Tf 0 g',
+        bool $readOnly = false,
+    ): void {
+        $this->addPageAnnotation(new WidgetAnnotation(
+            $this->annotationRectangle($x, $y, $w, $h),
+            $fieldName,
+            $value,
+            $defaultAppearance,
+            $readOnly,
+        ));
     }
 
     // --- Text output ---
@@ -1352,6 +1680,10 @@ final class PdfWriter
 
     private function finalizePage(): void
     {
+        if ($this->layerDepths[$this->pageNumber] > 0) {
+            throw new PdfException('Unclosed optional content layer at page end');
+        }
+
         if ($this->headerFooter !== null && !$this->inFooter) {
             $this->inFooter = true;
             $this->headerFooter->writeFooter($this);
@@ -1412,6 +1744,121 @@ final class PdfWriter
         return $localName;
     }
 
+    private function registerShading(Shading $shading): string
+    {
+        $p = $this->pageNumber;
+        $id = spl_object_id($shading);
+
+        if (isset($this->shadingNameMaps[$p][$id])) {
+            return $this->shadingNameMaps[$p][$id];
+        }
+
+        $this->shadingCounters[$p]++;
+        $localName = 'Sh' . $this->shadingCounters[$p];
+        $this->shadingNameMaps[$p][$id] = $localName;
+        $this->shadingMaps[$p][$localName] = $shading;
+
+        return $localName;
+    }
+
+    private function registerPattern(TilingPattern $pattern): string
+    {
+        $p = $this->pageNumber;
+        $id = spl_object_id($pattern);
+        if (isset($this->patternNameMaps[$p][$id])) {
+            return $this->patternNameMaps[$p][$id];
+        }
+
+        $localName = 'P' . (++$this->patternCounters[$p]);
+        $this->patternNameMaps[$p][$id] = $localName;
+        $this->patternMaps[$p][$localName] = $pattern;
+        return $localName;
+    }
+
+    private function registerPatternColorSpace(PatternColorSpace $colorSpace): string
+    {
+        return $this->registerColorSpace($colorSpace);
+    }
+
+    private function registerColorSpace(ColorSpace $colorSpace): string
+    {
+        $p = $this->pageNumber;
+        $id = spl_object_id($colorSpace);
+        if (isset($this->colorSpaceNameMaps[$p][$id])) {
+            return $this->colorSpaceNameMaps[$p][$id];
+        }
+
+        $localName = 'CS' . (++$this->colorSpaceCounters[$p]);
+        $this->colorSpaceNameMaps[$p][$id] = $localName;
+        $this->colorSpaceMaps[$p][$localName] = $colorSpace;
+        return $localName;
+    }
+
+    /**
+     * @param callable(string): string $operator
+     */
+    private function setExtendedColor(ColorSpace $colorSpace, callable $operator): void
+    {
+        if ($this->pageNumber === 0) {
+            throw new PdfException('A page must be open before setting an extended color');
+        }
+
+        $localName = $this->registerColorSpace($colorSpace);
+        $this->out($operator($localName));
+    }
+
+    private function registerOptionalContent(
+        OptionalContentGroup|OptionalContentMembership $content,
+    ): string {
+        $p = $this->pageNumber;
+        $id = spl_object_id($content);
+        if (isset($this->optionalContentNameMaps[$p][$id])) {
+            return $this->optionalContentNameMaps[$p][$id];
+        }
+
+        $localName = 'OC' . (++$this->optionalContentCounters[$p]);
+        $this->optionalContentNameMaps[$p][$id] = $localName;
+        $this->optionalContentMaps[$p][$localName] = $content;
+        return $localName;
+    }
+
+    /**
+     * @param array<float> $baseColorComponents
+     */
+    private function writePatternColor(
+        TilingPattern $pattern,
+        array $baseColorComponents,
+        bool $stroke,
+    ): void {
+        if (count($baseColorComponents) !== $pattern->colorSpace->componentCount()) {
+            throw new PdfException(sprintf(
+                'Pattern requires %d base color component(s), got %d',
+                $pattern->colorSpace->componentCount(),
+                count($baseColorComponents),
+            ));
+        }
+
+        foreach ($baseColorComponents as $component) {
+            if (!is_finite($component)) {
+                throw new PdfException('Pattern color components must be finite');
+            }
+        }
+
+        $patternName = $this->defineTilingPattern($pattern);
+        $colorSpaceName = $this->registerPatternColorSpace($pattern->colorSpace);
+        $components = $baseColorComponents === []
+            ? ''
+            : implode(' ', array_map(fn(float $v) => sprintf('%.4F', $v), $baseColorComponents)) . ' ';
+        $this->out(sprintf(
+            '/%s %s %s/%s %s',
+            $colorSpaceName,
+            $stroke ? 'CS' : 'cs',
+            $components,
+            $patternName,
+            $stroke ? 'SCN' : 'scn',
+        ));
+    }
+
     private function registerForm(FormXObject $form): string
     {
         $p = $this->pageNumber;
@@ -1427,6 +1874,38 @@ final class PdfWriter
         $this->formMaps[$p][$localName] = $form;
 
         return $localName;
+    }
+
+    private function gradientColorSpace(Color $startColor, Color $endColor): ColorSpace
+    {
+        $startModel = $startColor->colorModel();
+        $endModel = $endColor->colorModel();
+        $spaceName = static fn(ColorModel $model): string => match ($model) {
+            ColorModel::Rgb, ColorModel::Hex => 'DeviceRGB',
+            ColorModel::Cmyk => 'DeviceCMYK',
+            ColorModel::Gray => 'DeviceGray',
+        };
+
+        if ($spaceName($startModel) !== $spaceName($endModel)) {
+            throw new PdfException('Gradient endpoint colors must use the same color space');
+        }
+
+        return match ($spaceName($startModel)) {
+            'DeviceRGB' => new DeviceRgb(),
+            'DeviceCMYK' => new DeviceCmyk(),
+            'DeviceGray' => new DeviceGray(),
+        };
+    }
+
+    /**
+     * @return array{float, float}
+     */
+    private function gradientPoint(float $x, float $y): array
+    {
+        return [
+            $x * $this->scaleFactor,
+            ($this->h - $y) * $this->scaleFactor,
+        ];
     }
 
     private function mediaBoxForOrientation(Orientation $orientation): Rectangle
@@ -1597,6 +2076,27 @@ final class PdfWriter
                 $page->addAnnotation($annot);
             }
         }
+    }
+
+    private function annotationRectangle(float $x, float $y, float $w, float $h): Rectangle
+    {
+        if ($this->pageNumber === 0) {
+            throw new PdfException('Cannot add an annotation before adding a page');
+        }
+
+        $k = $this->scaleFactor;
+
+        return new Rectangle(
+            $x * $k,
+            $this->hPt - ($y + $h) * $k,
+            ($x + $w) * $k,
+            $this->hPt - $y * $k,
+        );
+    }
+
+    private function addPageAnnotation(Annotation $annotation): void
+    {
+        $this->pageAnnotations[$this->pageNumber][] = $annotation;
     }
 
     /**

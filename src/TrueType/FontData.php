@@ -29,9 +29,9 @@ final class FontData
         public readonly int $yMax,
         public readonly int $sTypoAscender,
         public readonly int $sTypoDescender,
-        /** @var array<int, int> codepoint → glyph ID */
+        /** @var array<int, int> codepoint -> glyph ID */
         public readonly array $cmap,
-        /** @var array<int, int> glyph ID → advance width */
+        /** @var array<int, int> glyph ID -> advance width */
         public readonly array $hmtx,
         /** @var array<int, int> glyph offsets */
         public readonly array $loca,

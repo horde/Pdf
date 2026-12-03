@@ -51,6 +51,18 @@ final class Color
         return $this->space;
     }
 
+    /**
+     * @return array<float>
+     */
+    public function components(): array
+    {
+        return match ($this->space) {
+            ColorModel::Rgb, ColorModel::Hex => [$this->c1, $this->c2, $this->c3],
+            ColorModel::Cmyk => [$this->c1, $this->c2, $this->c3, $this->c4],
+            ColorModel::Gray => [$this->c1],
+        };
+    }
+
     public function toPdfFillString(): string
     {
         return match ($this->space) {

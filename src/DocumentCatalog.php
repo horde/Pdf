@@ -16,6 +16,8 @@ final class DocumentCatalog
     private ?EncryptionConfig $encryption = null;
     private bool $marked = false;
     private ?StructureTree $structureTree = null;
+    /** @var array<int, OptionalContentGroup> */
+    private array $optionalContentGroups = [];
 
     public function __construct(
         public readonly PdfVersion $version = PdfVersion::V1_7,
@@ -115,5 +117,18 @@ final class DocumentCatalog
     public function structureTree(): ?StructureTree
     {
         return $this->structureTree;
+    }
+
+    public function addOptionalContentGroup(OptionalContentGroup $group): void
+    {
+        $this->optionalContentGroups[spl_object_id($group)] = $group;
+    }
+
+    /**
+     * @return array<int, OptionalContentGroup>
+     */
+    public function optionalContentGroups(): array
+    {
+        return array_values($this->optionalContentGroups);
     }
 }

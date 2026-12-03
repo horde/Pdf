@@ -472,7 +472,7 @@ class Horde_Pdf_Writer
      *                         - in: inch
      *                         A point equals 1/72 of inch, that is to say
      *                         about 0.35 mm (an inch being 2.54 cm). This is a
-     *                         very common unit in typography; font sizes are
+     *                         very common unit in typography. Font sizes are
      *                         expressed in that unit.
      *                       - format - The format used for pages. It can be
      *                         either one of the following values (case
@@ -798,8 +798,7 @@ class Horde_Pdf_Writer
     }
 
     /**
-     * This method begins the generation of the PDF document; it must be
-     * called before any output commands.
+     * This method begins the generation of the PDF document
      *
      * No page is created by this method, therefore it is necessary to call
      * {@link addPage()}.
@@ -844,7 +843,7 @@ class Horde_Pdf_Writer
      * If a page is already present, the {@link footer()} method is called
      * first to output the footer. Then the page is added, the current
      * position set to the top-left corner according to the left and top
-     * margins, and {@link header()} is called to display the header.
+     * margins and {@link header()} is called to display the header.
      *
      * The font which was set before calling is automatically restored. There
      * is no need to call {@link setFont()} again if you want to continue with
@@ -1022,7 +1021,7 @@ class Horde_Pdf_Writer
      * page.
      *
      * @param string $cs  Indicates the colorspace which can be either 'rgb',
-     *                    'hex', 'cmyk', or 'gray'. Defaults to 'rgb'.
+     *                    'hex', 'cmyk' or 'gray'. Defaults to 'rgb'.
      * @param float $c1   First color component, floating point value between 0
      *                    and 1. Required for gray, rgb and cmyk.
      * @param float $c2   Second color component, floating point value
@@ -1707,10 +1706,10 @@ class Horde_Pdf_Writer
      * Defines the page and position a link points to.
      *
      * @param integer $link  The link identifier returned by {@link addLink()}.
-     * @param float $y       Ordinate of target position; -1 indicates the
+     * @param float $y       Ordinate of target position. -1 indicates the
      *                       current position. The default value is 0 (top of
      *                       page).
-     * @param integer $page  Number of target page; -1 indicates the current
+     * @param integer $page  Number of target page. -1 indicates the current
      *                       page.
      *
      * @see addLink()
@@ -1815,7 +1814,7 @@ class Horde_Pdf_Writer
     }
 
     /**
-     * Whenever a page break condition is met, the method is called, and the
+     * Whenever a page break condition is met, the method is called and the
      * break is issued or not depending on the returned value. The default
      * implementation returns a value according to the mode selected by
      * {@link setAutoPageBreak()}.
@@ -2288,7 +2287,7 @@ class Horde_Pdf_Writer
      * Prints an image in the page.
      *
      * The upper-left corner and at least one of the dimensions must be
-     * specified; the height or the width can be calculated automatically in
+     * specified. The height or the width can be calculated automatically in
      * order to keep the image proportions. Supported formats are JPEG and
      * PNG.
      *

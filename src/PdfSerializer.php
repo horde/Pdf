@@ -29,12 +29,23 @@ final class PdfSerializer
 
         $pageObjNums = [];
         $streamObjNums = [];
+        /** @var SplObjectStorage<Annotation, int> */
+        $annotationObjNums = new SplObjectStorage();
+        $pageAnnotationObjNums = [];
         foreach ($pages as $i => $page) {
             $objectNumber++;
             $pageObjNums[$i] = $objectNumber;
             $objectNumber++;
             $streamObjNums[$i] = $objectNumber;
             $objectMap[$page] = $pageObjNums[$i];
+
+            foreach ($page->annotations() as $annotation) {
+                if (!$annotationObjNums->contains($annotation)) {
+                    $objectNumber++;
+                    $annotationObjNums[$annotation] = $objectNumber;
+                }
+                $pageAnnotationObjNums[$i][] = $annotationObjNums[$annotation];
+            }
         }
 
         $allFonts = [];
@@ -42,6 +53,10 @@ final class PdfSerializer
         $allExtGStates = [];
         $allForms = [];
         $allColorSpaces = [];
+        $allShadings = [];
+        $allPatterns = [];
+        $allOptionalContent = [];
+        $allOptionalGroups = [];
         $fontObjNums = [];
         $imageObjNums = [];
         $pageResourceFontObjNums = [];
@@ -49,6 +64,13 @@ final class PdfSerializer
         $pageResourceGStateObjNums = [];
         $pageResourceFormObjNums = [];
         $pageResourceColorSpaceObjNums = [];
+        $pageResourceShadingObjNums = [];
+        $pageResourcePatternObjNums = [];
+        $pageResourceOptionalContentObjNums = [];
+
+        foreach ($catalog->optionalContentGroups() as $group) {
+            $this->collectOptionalContent($group, $allOptionalContent, $allOptionalGroups, $objectNumber);
+        }
 
         foreach ($pages as $i => $page) {
             $res = $page->resourceDictionary();
@@ -103,7 +125,19 @@ final class PdfSerializer
 
             $pageFormNums = [];
             foreach ($res->forms() as $localName => $form) {
-                $this->collectForm($form, $allForms, $allFonts, $allImages, $allExtGStates, $allColorSpaces, $objectNumber);
+                $this->collectForm(
+                    $form,
+                    $allForms,
+                    $allFonts,
+                    $allImages,
+                    $allExtGStates,
+                    $allColorSpaces,
+                    $allShadings,
+                    $allPatterns,
+                    $allOptionalContent,
+                    $allOptionalGroups,
+                    $objectNumber,
+                );
                 $key = spl_object_id($form);
                 $pageFormNums[$localName] = $allForms[$key]['objNum'];
             }
@@ -111,23 +145,49 @@ final class PdfSerializer
 
             $pageCSNums = [];
             foreach ($res->colorSpaces() as $localName => $cs) {
-                $key = spl_object_id($cs);
-                if (!isset($allColorSpaces[$key])) {
-                    $objectNumber++;
-                    $allColorSpaces[$key] = ['cs' => $cs, 'objNum' => $objectNumber];
-                    $objectNumber++;
-                    $allColorSpaces[$key]['auxObjNum'] = $objectNumber;
-                    if ($cs instanceof IccBasedColorSpace) {
-                        $allColorSpaces[$key]['type'] = 'icc';
-                    } elseif ($cs instanceof SeparationColorSpace) {
-                        $allColorSpaces[$key]['type'] = 'separation';
-                    } elseif ($cs instanceof DeviceNColorSpace) {
-                        $allColorSpaces[$key]['type'] = 'devicen';
-                    }
-                }
-                $pageCSNums[$localName] = $allColorSpaces[$key]['objNum'];
+                $pageCSNums[$localName] = $this->collectColorSpace($cs, $allColorSpaces, $objectNumber);
             }
             $pageResourceColorSpaceObjNums[$i] = $pageCSNums;
+
+            $pageShadingNums = [];
+            foreach ($res->shadings() as $localName => $shading) {
+                $pageShadingNums[$localName] = $this->collectShading(
+                    $shading,
+                    $allShadings,
+                    $allColorSpaces,
+                    $objectNumber,
+                );
+            }
+            $pageResourceShadingObjNums[$i] = $pageShadingNums;
+
+            $pagePatternNums = [];
+            foreach ($res->patterns() as $localName => $pattern) {
+                $pagePatternNums[$localName] = $this->collectTilingPattern(
+                    $pattern,
+                    $allPatterns,
+                    $allFonts,
+                    $allImages,
+                    $allExtGStates,
+                    $allForms,
+                    $allColorSpaces,
+                    $allShadings,
+                    $allOptionalContent,
+                    $allOptionalGroups,
+                    $objectNumber,
+                );
+            }
+            $pageResourcePatternObjNums[$i] = $pagePatternNums;
+
+            $pageOptionalContentNums = [];
+            foreach ($res->optionalContent() as $localName => $content) {
+                $pageOptionalContentNums[$localName] = $this->collectOptionalContent(
+                    $content,
+                    $allOptionalContent,
+                    $allOptionalGroups,
+                    $objectNumber,
+                );
+            }
+            $pageResourceOptionalContentObjNums[$i] = $pageOptionalContentNums;
         }
 
         $resourceDictObjNums = [];
@@ -214,6 +274,9 @@ final class PdfSerializer
 
         // Determine effective PDF version
         $version = $catalog->version;
+        if ($allOptionalGroups !== [] && $version === PdfVersion::V1_4) {
+            $version = PdfVersion::V1_5;
+        }
         if ($encryption !== null) {
             $minVersion = $encryption->algorithm === EncryptionAlgorithm::AES256
                 ? PdfVersion::V2_0
@@ -237,8 +300,8 @@ final class PdfSerializer
             $annotations = $page->annotations();
             if (!empty($annotations)) {
                 $buffer .= '/Annots [';
-                foreach ($annotations as $annot) {
-                    $buffer .= $this->serializeAnnotation($annot, $objectMap);
+                foreach ($pageAnnotationObjNums[$i] as $annotationObjNum) {
+                    $buffer .= $annotationObjNum . ' 0 R ';
                 }
                 $buffer .= "]\n";
             }
@@ -276,6 +339,14 @@ final class PdfSerializer
             $buffer .= $streamData . "\n";
             $buffer .= "endstream\n";
             $buffer .= "endobj\n";
+        }
+
+        foreach ($annotationObjNums as $annotation) {
+            $objNum = $annotationObjNums[$annotation];
+            $offsets[$objNum] = strlen($buffer);
+            $buffer .= $objNum . " 0 obj\n";
+            $buffer .= $this->serializeAnnotation($annotation, $objectMap, $objNum, $encHandler);
+            $buffer .= "\nendobj\n";
         }
 
         foreach ($allFonts as $entry) {
@@ -387,26 +458,55 @@ final class PdfSerializer
         }
 
         foreach ($allColorSpaces as $entry) {
-            $cs = $entry['cs'];
             $objNum = $entry['objNum'];
-            $auxObjNum = $entry['auxObjNum'];
             $type = $entry['type'];
 
             $offsets[$objNum] = strlen($buffer);
             $buffer .= $objNum . " 0 obj\n";
 
+            if ($type === 'attributeFunction') {
+                $this->serializePdfFunction($buffer, $entry['function'], $objNum, $encHandler);
+                $buffer .= "endobj\n";
+                continue;
+            }
+
+            $cs = $entry['cs'];
+            $auxObjNum = $entry['auxObjNum'] ?? 0;
+
             if ($type === 'icc') {
                 $buffer .= "[/ICCBased " . $auxObjNum . " 0 R]\n";
             } elseif ($type === 'separation') {
-                $altName = $cs->alternateSpace->pdfName();
-                $buffer .= "[/Separation /" . $cs->colorantName . " /" . $altName . " " . $auxObjNum . " 0 R]\n";
+                $alternateSpace = $this->colorSpaceReference($entry['alternateSpace']);
+                $buffer .= "[/Separation /" . self::pdfName($cs->colorantName) . " "
+                    . $alternateSpace . " " . $auxObjNum . " 0 R]\n";
             } elseif ($type === 'devicen') {
-                $names = implode(' ', array_map(fn(string $n) => '/' . $n, $cs->colorantNames));
-                $altName = $cs->alternateSpace->pdfName();
-                $buffer .= "[/DeviceN [" . $names . "] /" . $altName . " " . $auxObjNum . " 0 R]\n";
+                $names = implode(' ', array_map(
+                    static fn(string $name): string => '/' . self::pdfName($name),
+                    $cs->colorantNames,
+                ));
+                $alternateSpace = $this->colorSpaceReference($entry['alternateSpace']);
+                $attributes = $cs->attributes === null
+                    ? ''
+                    : ' ' . $this->serializeDeviceNAttributes($cs->attributes, $allColorSpaces);
+                $buffer .= "[/DeviceN [" . $names . "] " . $alternateSpace . " "
+                    . $auxObjNum . " 0 R" . $attributes . "]\n";
+            } elseif ($type === 'pattern') {
+                $baseColorSpace = $cs->baseColorSpace;
+                if ($baseColorSpace === null) {
+                    $buffer .= "/Pattern\n";
+                } elseif (in_array($baseColorSpace->pdfName(), ['DeviceGray', 'DeviceRGB', 'DeviceCMYK'], true)) {
+                    $buffer .= "[/Pattern /" . $baseColorSpace->pdfName() . "]\n";
+                } else {
+                    $baseObjNum = $allColorSpaces[spl_object_id($baseColorSpace)]['objNum'];
+                    $buffer .= "[/Pattern " . $baseObjNum . " 0 R]\n";
+                }
             }
 
             $buffer .= "endobj\n";
+
+            if ($type === 'pattern') {
+                continue;
+            }
 
             $offsets[$auxObjNum] = strlen($buffer);
             $buffer .= $auxObjNum . " 0 obj\n";
@@ -434,6 +534,90 @@ final class PdfSerializer
                 $this->serializePdfFunction($buffer, $cs->tintTransform, $auxObjNum, $encHandler);
             }
 
+            $buffer .= "endobj\n";
+        }
+
+        foreach ($allShadings as $entry) {
+            $shading = $entry['shading'];
+            $objNum = $entry['objNum'];
+            $functionObjNum = $entry['functionObjNum'];
+            $colorSpace = $shading->colorSpace();
+            $colorSpaceName = $colorSpace->pdfName();
+
+            $offsets[$functionObjNum] = strlen($buffer);
+            $buffer .= $functionObjNum . " 0 obj\n";
+            $this->serializePdfFunction($buffer, $shading->colorFunction(), $functionObjNum, $encHandler);
+            $buffer .= "endobj\n";
+
+            $offsets[$objNum] = strlen($buffer);
+            $buffer .= $objNum . " 0 obj\n";
+            $buffer .= "<</ShadingType " . $shading->shadingType()->value . "\n";
+            if (in_array($colorSpaceName, ['DeviceGray', 'DeviceRGB', 'DeviceCMYK'], true)) {
+                $buffer .= "/ColorSpace /" . $colorSpaceName . "\n";
+            } else {
+                $colorSpaceObjNum = $allColorSpaces[spl_object_id($colorSpace)]['objNum'];
+                $buffer .= "/ColorSpace " . $colorSpaceObjNum . " 0 R\n";
+            }
+            $coords = implode(' ', array_map(fn(float $v) => sprintf('%.4F', $v), $shading->coordinates()));
+            $buffer .= "/Coords [" . $coords . "]\n";
+            $buffer .= "/Function " . $functionObjNum . " 0 R\n";
+            $extend = $shading->extend();
+            $buffer .= '/Extend [' . ($extend->start ? 'true' : 'false') . ' '
+                . ($extend->end ? 'true' : 'false') . "]>>\n";
+            $buffer .= "endobj\n";
+        }
+
+        foreach ($allPatterns as $entry) {
+            $pattern = $entry['pattern'];
+            $objNum = $entry['objNum'];
+            $resourceDictObjNum = $entry['resourceDictObjNum'];
+            $content = $pattern->content->operators;
+            $streamData = $this->compress ? @gzcompress($content) : false;
+            $useCompression = $streamData !== false && $this->compress;
+            if (!$useCompression) {
+                $streamData = $content;
+            }
+            if ($encHandler !== null) {
+                $streamData = $encHandler->encryptStream($streamData, $objNum, 0);
+            }
+
+            $offsets[$objNum] = strlen($buffer);
+            $buffer .= $objNum . " 0 obj\n";
+            $buffer .= "<</Type /Pattern\n";
+            $buffer .= "/PatternType 1\n";
+            $buffer .= "/PaintType " . $pattern->paintType->value . "\n";
+            $buffer .= "/TilingType " . $pattern->tilingType->value . "\n";
+            $buffer .= "/BBox " . $pattern->bbox->toPdfArray() . "\n";
+            $buffer .= sprintf("/XStep %.4F\n/YStep %.4F\n", $pattern->xStep, $pattern->yStep);
+            $buffer .= "/Resources " . $resourceDictObjNum . " 0 R\n";
+            $filter = $useCompression ? '/Filter /FlateDecode ' : '';
+            $buffer .= $filter . "/Length " . strlen($streamData) . ">>\n";
+            $buffer .= "stream\n";
+            $buffer .= $streamData . "\n";
+            $buffer .= "endstream\n";
+            $buffer .= "endobj\n";
+
+            $offsets[$resourceDictObjNum] = strlen($buffer);
+            $buffer .= $resourceDictObjNum . " 0 obj\n";
+            $this->serializePatternResources($buffer, $entry);
+            $buffer .= "endobj\n";
+        }
+
+        foreach ($allOptionalContent as $entry) {
+            $objNum = $entry['objNum'];
+            $content = $entry['content'];
+            $offsets[$objNum] = strlen($buffer);
+            $buffer .= $objNum . " 0 obj\n";
+            if ($content instanceof OptionalContentGroup) {
+                $buffer .= "<</Type /OCG /Name " . $this->encTextString($content->name, $objNum, $encHandler) . ">>\n";
+            } else {
+                $groupRefs = [];
+                foreach ($content->groups as $group) {
+                    $groupRefs[] = $allOptionalGroups[spl_object_id($group)] . ' 0 R';
+                }
+                $buffer .= "<</Type /OCMD /OCGs [" . implode(' ', $groupRefs) . "]";
+                $buffer .= " /P /" . $content->policy->value . ">>\n";
+            }
             $buffer .= "endobj\n";
         }
 
@@ -509,6 +693,14 @@ final class PdfSerializer
                     $buffer .= " >>\n";
                 }
 
+                if (!empty($entry['optionalContentObjNums'])) {
+                    $buffer .= "/Properties <<";
+                    foreach ($entry['optionalContentObjNums'] as $localName => $ocObjNum) {
+                        $buffer .= " /" . $localName . " " . $ocObjNum . " 0 R";
+                    }
+                    $buffer .= " >>\n";
+                }
+
                 $xObjRefs = ($entry['imageObjNums'] ?? []) + ($entry['formObjNums'] ?? []);
                 if (!empty($xObjRefs)) {
                     $buffer .= "/XObject <<";
@@ -517,7 +709,6 @@ final class PdfSerializer
                     }
                     $buffer .= " >>\n";
                 }
-
                 if (!empty($entry['gsObjNums'])) {
                     $buffer .= "/ExtGState <<";
                     foreach ($entry['gsObjNums'] as $localName => $gsObjNum) {
@@ -529,7 +720,24 @@ final class PdfSerializer
                 if (!empty($entry['csObjNums'])) {
                     $buffer .= "/ColorSpace <<";
                     foreach ($entry['csObjNums'] as $localName => $csObjNum) {
-                        $buffer .= " /" . $localName . " " . $csObjNum . " 0 R";
+                        $buffer .= " /" . $localName . " ";
+                        $buffer .= is_int($csObjNum) ? $csObjNum . " 0 R" : $csObjNum;
+                    }
+                    $buffer .= " >>\n";
+                }
+
+                if (!empty($entry['shadingObjNums'])) {
+                    $buffer .= "/Shading <<";
+                    foreach ($entry['shadingObjNums'] as $localName => $shadingObjNum) {
+                        $buffer .= " /" . $localName . " " . $shadingObjNum . " 0 R";
+                    }
+                    $buffer .= " >>\n";
+                }
+
+                if (!empty($entry['patternObjNums'])) {
+                    $buffer .= "/Pattern <<";
+                    foreach ($entry['patternObjNums'] as $localName => $patternObjNum) {
+                        $buffer .= " /" . $localName . " " . $patternObjNum . " 0 R";
                     }
                     $buffer .= " >>\n";
                 }
@@ -570,6 +778,28 @@ final class PdfSerializer
             if (!empty($pageResourceColorSpaceObjNums[$i])) {
                 $buffer .= "/ColorSpace <<";
                 foreach ($pageResourceColorSpaceObjNums[$i] as $localName => $objNum) {
+                    $buffer .= " /" . $localName . " ";
+                    $buffer .= is_int($objNum) ? $objNum . " 0 R" : $objNum;
+                }
+                $buffer .= " >>\n";
+            }
+            if (!empty($pageResourceShadingObjNums[$i])) {
+                $buffer .= "/Shading <<";
+                foreach ($pageResourceShadingObjNums[$i] as $localName => $objNum) {
+                    $buffer .= " /" . $localName . " " . $objNum . " 0 R";
+                }
+                $buffer .= " >>\n";
+            }
+            if (!empty($pageResourcePatternObjNums[$i])) {
+                $buffer .= "/Pattern <<";
+                foreach ($pageResourcePatternObjNums[$i] as $localName => $objNum) {
+                    $buffer .= " /" . $localName . " " . $objNum . " 0 R";
+                }
+                $buffer .= " >>\n";
+            }
+            if (!empty($pageResourceOptionalContentObjNums[$i])) {
+                $buffer .= "/Properties <<";
+                foreach ($pageResourceOptionalContentObjNums[$i] as $localName => $objNum) {
                     $buffer .= " /" . $localName . " " . $objNum . " 0 R";
                 }
                 $buffer .= " >>\n";
@@ -622,6 +852,28 @@ final class PdfSerializer
         $buffer .= $catalogObjNum . " 0 obj\n";
         $buffer .= "<</Type /Catalog\n";
         $buffer .= "/Pages " . $pageTreeObjNum . " 0 R\n";
+        if ($allOptionalGroups !== []) {
+            $groupRefs = [];
+            $visibleRefs = [];
+            $hiddenRefs = [];
+            foreach ($allOptionalContent as $entry) {
+                $group = $entry['content'];
+                if (!$group instanceof OptionalContentGroup) {
+                    continue;
+                }
+                $ref = $entry['objNum'] . ' 0 R';
+                $groupRefs[] = $ref;
+                if ($group->visibleByDefault) {
+                    $visibleRefs[] = $ref;
+                } else {
+                    $hiddenRefs[] = $ref;
+                }
+            }
+            $buffer .= "/OCProperties <</OCGs [" . implode(' ', $groupRefs) . "]";
+            $buffer .= " /D <</BaseState /ON /Order [" . implode(' ', $groupRefs) . "]";
+            $buffer .= " /ON [" . implode(' ', $visibleRefs) . "]";
+            $buffer .= " /OFF [" . implode(' ', $hiddenRefs) . "]>> >>\n";
+        }
         if ($outlineRootObjNum > 0) {
             $buffer .= "/Outlines " . $outlineRootObjNum . " 0 R\n";
             $buffer .= "/PageMode /UseOutlines\n";
@@ -753,6 +1005,23 @@ final class PdfSerializer
             $buffer .= "/C0 [" . implode(' ', array_map(fn(float $v) => sprintf('%.4F', $v), $fn->c0)) . "]\n";
             $buffer .= "/C1 [" . implode(' ', array_map(fn(float $v) => sprintf('%.4F', $v), $fn->c1)) . "]\n";
             $buffer .= sprintf("/N %.1F>>\n", $fn->exponent);
+        } elseif ($fn instanceof StitchingFunction) {
+            $functions = [];
+            foreach ($fn->functions as $function) {
+                $functions[] = sprintf(
+                    '<</FunctionType 2 /Domain [%s] /C0 [%s] /C1 [%s] /N %.1F>>',
+                    implode(' ', array_map(fn(float $v) => sprintf('%.1F', $v), $function->domain())),
+                    implode(' ', array_map(fn(float $v) => sprintf('%.4F', $v), $function->c0)),
+                    implode(' ', array_map(fn(float $v) => sprintf('%.4F', $v), $function->c1)),
+                    $function->exponent,
+                );
+            }
+            $buffer .= "<</FunctionType 3\n";
+            $buffer .= "/Domain [" . implode(' ', array_map(fn(float $v) => sprintf('%.1F', $v), $fn->domain())) . "]\n";
+            $buffer .= "/Functions [" . implode(' ', $functions) . "]\n";
+            $buffer .= "/Bounds [" . implode(' ', array_map(fn(float $v) => sprintf('%.4F', $v), $fn->bounds)) . "]\n";
+            $buffer .= "/Encode [" . implode(' ', array_map(fn(float $v) => sprintf('%.4F', $v), $fn->encode)) . "]\n";
+            $buffer .= "/Range [" . implode(' ', array_map(fn(float $v) => sprintf('%.4F', $v), $fn->range())) . "]>>\n";
         } elseif ($fn instanceof PostScriptFunction) {
             $code = '{ ' . $fn->code . ' }';
             $streamData = $code;
@@ -776,6 +1045,10 @@ final class PdfSerializer
         array &$allImages,
         array &$allExtGStates,
         array &$allColorSpaces,
+        array &$allShadings,
+        array &$allPatterns,
+        array &$allOptionalContent,
+        array &$allOptionalGroups,
         int &$objectNumber,
         array $visiting = [],
     ): void {
@@ -844,28 +1117,64 @@ final class PdfSerializer
         }
 
         foreach ($res->forms() as $localName => $nestedForm) {
-            $this->collectForm($nestedForm, $allForms, $allFonts, $allImages, $allExtGStates, $allColorSpaces, $objectNumber, $visiting);
+            $this->collectForm(
+                $nestedForm,
+                $allForms,
+                $allFonts,
+                $allImages,
+                $allExtGStates,
+                $allColorSpaces,
+                $allShadings,
+                $allPatterns,
+                $allOptionalContent,
+                $allOptionalGroups,
+                $objectNumber,
+                $visiting,
+            );
             $nKey = spl_object_id($nestedForm);
             $formObjNums[$localName] = $allForms[$nKey]['objNum'];
         }
 
         $csObjNums = [];
         foreach ($res->colorSpaces() as $localName => $cs) {
-            $csKey = spl_object_id($cs);
-            if (!isset($allColorSpaces[$csKey])) {
-                $objectNumber++;
-                $allColorSpaces[$csKey] = ['cs' => $cs, 'objNum' => $objectNumber];
-                $objectNumber++;
-                $allColorSpaces[$csKey]['auxObjNum'] = $objectNumber;
-                if ($cs instanceof IccBasedColorSpace) {
-                    $allColorSpaces[$csKey]['type'] = 'icc';
-                } elseif ($cs instanceof SeparationColorSpace) {
-                    $allColorSpaces[$csKey]['type'] = 'separation';
-                } elseif ($cs instanceof DeviceNColorSpace) {
-                    $allColorSpaces[$csKey]['type'] = 'devicen';
-                }
-            }
-            $csObjNums[$localName] = $allColorSpaces[$csKey]['objNum'];
+            $csObjNums[$localName] = $this->collectColorSpace($cs, $allColorSpaces, $objectNumber);
+        }
+
+        $shadingObjNums = [];
+        foreach ($res->shadings() as $localName => $shading) {
+            $shadingObjNums[$localName] = $this->collectShading(
+                $shading,
+                $allShadings,
+                $allColorSpaces,
+                $objectNumber,
+            );
+        }
+
+        $patternObjNums = [];
+        foreach ($res->patterns() as $localName => $pattern) {
+            $patternObjNums[$localName] = $this->collectTilingPattern(
+                $pattern,
+                $allPatterns,
+                $allFonts,
+                $allImages,
+                $allExtGStates,
+                $allForms,
+                $allColorSpaces,
+                $allShadings,
+                $allOptionalContent,
+                $allOptionalGroups,
+                $objectNumber,
+            );
+        }
+
+        $optionalContentObjNums = [];
+        foreach ($res->optionalContent() as $localName => $content) {
+            $optionalContentObjNums[$localName] = $this->collectOptionalContent(
+                $content,
+                $allOptionalContent,
+                $allOptionalGroups,
+                $objectNumber,
+            );
         }
 
         if (!$res->isEmpty()) {
@@ -876,14 +1185,440 @@ final class PdfSerializer
             $allForms[$key]['gsObjNums'] = $gsObjNums;
             $allForms[$key]['formObjNums'] = $formObjNums;
             $allForms[$key]['csObjNums'] = $csObjNums;
+            $allForms[$key]['shadingObjNums'] = $shadingObjNums;
+            $allForms[$key]['patternObjNums'] = $patternObjNums;
+            $allForms[$key]['optionalContentObjNums'] = $optionalContentObjNums;
         }
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $allShadings
+     * @param array<int, array<string, mixed>> $allColorSpaces
+     */
+    private function collectShading(
+        Shading $shading,
+        array &$allShadings,
+        array &$allColorSpaces,
+        int &$objectNumber,
+    ): int {
+        $key = spl_object_id($shading);
+        if (!isset($allShadings[$key])) {
+            $objectNumber++;
+            $allShadings[$key] = ['shading' => $shading, 'objNum' => $objectNumber];
+            $objectNumber++;
+            $allShadings[$key]['functionObjNum'] = $objectNumber;
+            $this->collectColorSpace($shading->colorSpace(), $allColorSpaces, $objectNumber);
+        }
+
+        return $allShadings[$key]['objNum'];
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $allPatterns
+     * @param array<string, mixed> $allFonts
+     * @param array<int, mixed> $allImages
+     * @param array<string, mixed> $allExtGStates
+     * @param array<int, mixed> $allForms
+     * @param array<int, array<string, mixed>> $allColorSpaces
+     * @param array<int, array<string, mixed>> $allShadings
+     */
+    private function collectTilingPattern(
+        TilingPattern $pattern,
+        array &$allPatterns,
+        array &$allFonts,
+        array &$allImages,
+        array &$allExtGStates,
+        array &$allForms,
+        array &$allColorSpaces,
+        array &$allShadings,
+        array &$allOptionalContent,
+        array &$allOptionalGroups,
+        int &$objectNumber,
+    ): int {
+        $key = spl_object_id($pattern);
+        if (isset($allPatterns[$key])) {
+            return $allPatterns[$key]['objNum'];
+        }
+
+        $objectNumber++;
+        $allPatterns[$key] = ['pattern' => $pattern, 'objNum' => $objectNumber];
+        $res = $pattern->content->resources;
+
+        $fontObjNums = [];
+        foreach ($res->fonts() as $localName => $font) {
+            $fontKey = $font->pdfName();
+            if (!isset($allFonts[$fontKey])) {
+                $objectNumber++;
+                $allFonts[$fontKey] = ['font' => $font, 'objNum' => $objectNumber];
+                if ($font->requiresEmbedding()) {
+                    $objectNumber++;
+                    $allFonts[$fontKey]['cidFontObjNum'] = $objectNumber;
+                    $objectNumber++;
+                    $allFonts[$fontKey]['fontDescriptorObjNum'] = $objectNumber;
+                    $objectNumber++;
+                    $allFonts[$fontKey]['fontFileObjNum'] = $objectNumber;
+                    $objectNumber++;
+                    $allFonts[$fontKey]['toUnicodeObjNum'] = $objectNumber;
+                    $objectNumber++;
+                    $allFonts[$fontKey]['cidToGidObjNum'] = $objectNumber;
+                }
+            }
+            $fontObjNums[$localName] = $allFonts[$fontKey]['objNum'];
+        }
+
+        $imageObjNums = [];
+        foreach ($res->images() as $localName => $image) {
+            $imageKey = spl_object_id($image);
+            if (!isset($allImages[$imageKey])) {
+                $objectNumber++;
+                $allImages[$imageKey] = ['image' => $image, 'objNum' => $objectNumber];
+                if ($image->palette !== null) {
+                    $objectNumber++;
+                    $allImages[$imageKey]['paletteObjNum'] = $objectNumber;
+                }
+            }
+            $imageObjNums[$localName] = $allImages[$imageKey]['objNum'];
+        }
+
+        $gsObjNums = [];
+        foreach ($res->extGraphicsStates() as $localName => $gs) {
+            $gsKey = $gs->key();
+            if (!isset($allExtGStates[$gsKey])) {
+                $objectNumber++;
+                $allExtGStates[$gsKey] = ['gs' => $gs, 'objNum' => $objectNumber];
+            }
+            $gsObjNums[$localName] = $allExtGStates[$gsKey]['objNum'];
+        }
+
+        $formObjNums = [];
+        foreach ($res->forms() as $localName => $form) {
+            $this->collectForm(
+                $form,
+                $allForms,
+                $allFonts,
+                $allImages,
+                $allExtGStates,
+                $allColorSpaces,
+                $allShadings,
+                $allPatterns,
+                $allOptionalContent,
+                $allOptionalGroups,
+                $objectNumber,
+            );
+            $formObjNums[$localName] = $allForms[spl_object_id($form)]['objNum'];
+        }
+
+        $csObjNums = [];
+        foreach ($res->colorSpaces() as $localName => $colorSpace) {
+            $csObjNums[$localName] = $this->collectColorSpace($colorSpace, $allColorSpaces, $objectNumber);
+        }
+
+        $shadingObjNums = [];
+        foreach ($res->shadings() as $localName => $shading) {
+            $shadingObjNums[$localName] = $this->collectShading(
+                $shading,
+                $allShadings,
+                $allColorSpaces,
+                $objectNumber,
+            );
+        }
+
+        $patternObjNums = [];
+        foreach ($res->patterns() as $localName => $nestedPattern) {
+            $patternObjNums[$localName] = $this->collectTilingPattern(
+                $nestedPattern,
+                $allPatterns,
+                $allFonts,
+                $allImages,
+                $allExtGStates,
+                $allForms,
+                $allColorSpaces,
+                $allShadings,
+                $allOptionalContent,
+                $allOptionalGroups,
+                $objectNumber,
+            );
+        }
+
+        $optionalContentObjNums = [];
+        foreach ($res->optionalContent() as $localName => $content) {
+            $optionalContentObjNums[$localName] = $this->collectOptionalContent(
+                $content,
+                $allOptionalContent,
+                $allOptionalGroups,
+                $objectNumber,
+            );
+        }
+
+        $objectNumber++;
+        $allPatterns[$key]['resourceDictObjNum'] = $objectNumber;
+        $allPatterns[$key]['fontObjNums'] = $fontObjNums;
+        $allPatterns[$key]['imageObjNums'] = $imageObjNums;
+        $allPatterns[$key]['gsObjNums'] = $gsObjNums;
+        $allPatterns[$key]['formObjNums'] = $formObjNums;
+        $allPatterns[$key]['csObjNums'] = $csObjNums;
+        $allPatterns[$key]['shadingObjNums'] = $shadingObjNums;
+        $allPatterns[$key]['patternObjNums'] = $patternObjNums;
+        $allPatterns[$key]['optionalContentObjNums'] = $optionalContentObjNums;
+
+        return $allPatterns[$key]['objNum'];
+    }
+
+    /**
+     * @param array<string, mixed> $entry
+     */
+    private function serializePatternResources(string &$buffer, array $entry): void
+    {
+        $buffer .= "<</ProcSet [/PDF /Text /ImageB /ImageC /ImageI]\n";
+
+        if (!empty($entry['fontObjNums'])) {
+            $buffer .= "/Font <<";
+            foreach ($entry['fontObjNums'] as $name => $objNum) {
+                $buffer .= " /" . $name . " " . $objNum . " 0 R";
+            }
+            $buffer .= " >>\n";
+        }
+
+        $xObjectRefs = ($entry['imageObjNums'] ?? []) + ($entry['formObjNums'] ?? []);
+        if (!empty($xObjectRefs)) {
+            $buffer .= "/XObject <<";
+            foreach ($xObjectRefs as $name => $objNum) {
+                $buffer .= " /" . $name . " " . $objNum . " 0 R";
+            }
+            $buffer .= " >>\n";
+        }
+
+        if (!empty($entry['gsObjNums'])) {
+            $buffer .= "/ExtGState <<";
+            foreach ($entry['gsObjNums'] as $name => $objNum) {
+                $buffer .= " /" . $name . " " . $objNum . " 0 R";
+            }
+            $buffer .= " >>\n";
+        }
+
+        if (!empty($entry['csObjNums'])) {
+            $buffer .= "/ColorSpace <<";
+            foreach ($entry['csObjNums'] as $name => $objNum) {
+                $buffer .= " /" . $name . " ";
+                $buffer .= is_int($objNum) ? $objNum . " 0 R" : $objNum;
+            }
+            $buffer .= " >>\n";
+        }
+
+        foreach (['shadingObjNums' => 'Shading', 'patternObjNums' => 'Pattern'] as $key => $category) {
+            if (empty($entry[$key])) {
+                continue;
+            }
+            $buffer .= "/" . $category . " <<";
+            foreach ($entry[$key] as $name => $objNum) {
+                $buffer .= " /" . $name . " " . $objNum . " 0 R";
+            }
+            $buffer .= " >>\n";
+        }
+
+        if (!empty($entry['optionalContentObjNums'])) {
+            $buffer .= "/Properties <<";
+            foreach ($entry['optionalContentObjNums'] as $name => $objNum) {
+                $buffer .= " /" . $name . " " . $objNum . " 0 R";
+            }
+            $buffer .= " >>\n";
+        }
+
+        $buffer .= ">>\n";
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $allOptionalContent
+     * @param array<int, int> $allOptionalGroups
+     */
+    private function collectOptionalContent(
+        OptionalContentGroup|OptionalContentMembership $content,
+        array &$allOptionalContent,
+        array &$allOptionalGroups,
+        int &$objectNumber,
+    ): int {
+        $key = spl_object_id($content);
+        if (isset($allOptionalContent[$key])) {
+            return $allOptionalContent[$key]['objNum'];
+        }
+
+        $groups = [];
+        if ($content instanceof OptionalContentMembership) {
+            foreach ($content->groups as $group) {
+                $this->collectOptionalContent($group, $allOptionalContent, $allOptionalGroups, $objectNumber);
+                $groups[] = $allOptionalGroups[spl_object_id($group)];
+            }
+        }
+
+        $objectNumber++;
+        $allOptionalContent[$key] = [
+            'content' => $content,
+            'objNum' => $objectNumber,
+            'groupObjNums' => $groups,
+        ];
+        if ($content instanceof OptionalContentGroup) {
+            $allOptionalGroups[$key] = $objectNumber;
+        }
+
+        return $objectNumber;
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $allColorSpaces
+     */
+    private function collectColorSpace(ColorSpace $cs, array &$allColorSpaces, int &$objectNumber): int|string
+    {
+        if (in_array($cs->pdfName(), ['DeviceGray', 'DeviceRGB', 'DeviceCMYK'], true)) {
+            return '/' . $cs->pdfName();
+        }
+
+        $key = spl_object_id($cs);
+        if (!isset($allColorSpaces[$key])) {
+            $objectNumber++;
+            $allColorSpaces[$key] = ['cs' => $cs, 'objNum' => $objectNumber];
+            if ($cs instanceof PatternColorSpace) {
+                $allColorSpaces[$key]['type'] = 'pattern';
+                if ($cs->baseColorSpace !== null) {
+                    $this->collectColorSpace($cs->baseColorSpace, $allColorSpaces, $objectNumber);
+                }
+            } elseif ($cs instanceof IccBasedColorSpace) {
+                $objectNumber++;
+                $allColorSpaces[$key]['auxObjNum'] = $objectNumber;
+                $allColorSpaces[$key]['type'] = 'icc';
+            } elseif ($cs instanceof SeparationColorSpace) {
+                $objectNumber++;
+                $allColorSpaces[$key]['auxObjNum'] = $objectNumber;
+                $allColorSpaces[$key]['type'] = 'separation';
+                $allColorSpaces[$key]['alternateSpace'] = $this->collectColorSpace(
+                    $cs->alternateSpace,
+                    $allColorSpaces,
+                    $objectNumber,
+                );
+            } elseif ($cs instanceof DeviceNColorSpace) {
+                $objectNumber++;
+                $allColorSpaces[$key]['auxObjNum'] = $objectNumber;
+                $allColorSpaces[$key]['type'] = 'devicen';
+                $allColorSpaces[$key]['alternateSpace'] = $this->collectColorSpace(
+                    $cs->alternateSpace,
+                    $allColorSpaces,
+                    $objectNumber,
+                );
+                if ($cs->attributes !== null) {
+                    $this->collectDeviceNAttributeColorSpaces(
+                        $cs->attributes,
+                        $allColorSpaces,
+                        $objectNumber,
+                    );
+                }
+            } else {
+                throw new PdfException('Unsupported indirect color space: ' . $cs::class);
+            }
+        }
+
+        return $allColorSpaces[$key]['objNum'];
+    }
+
+    /**
+     * @param array<string, mixed> $attributes
+     * @param array<int, array<string, mixed>> $allColorSpaces
+     */
+    private function collectDeviceNAttributeColorSpaces(
+        array $attributes,
+        array &$allColorSpaces,
+        int &$objectNumber,
+    ): void {
+        foreach ($attributes as $value) {
+            if ($value instanceof ColorSpace) {
+                $this->collectColorSpace($value, $allColorSpaces, $objectNumber);
+            } elseif ($value instanceof PdfFunction) {
+                $key = spl_object_id($value);
+                if (!isset($allColorSpaces[$key])) {
+                    $objectNumber++;
+                    $allColorSpaces[$key] = [
+                        'function' => $value,
+                        'objNum' => $objectNumber,
+                        'type' => 'attributeFunction',
+                    ];
+                }
+            } elseif (is_array($value)) {
+                $this->collectDeviceNAttributeColorSpaces($value, $allColorSpaces, $objectNumber);
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $attributes
+     * @param array<int, array<string, mixed>> $allColorSpaces
+     */
+    private function serializeDeviceNAttributes(array $attributes, array $allColorSpaces): string
+    {
+        $entries = [];
+        foreach ($attributes as $key => $value) {
+            if (!is_string($key)) {
+                throw new PdfException('DeviceN attribute dictionary keys must be strings');
+            }
+            $entries[] = '/' . self::pdfName($key) . ' '
+                . $this->serializeDeviceNAttributeValue($value, $allColorSpaces);
+        }
+
+        return '<<' . implode(' ', $entries) . '>>';
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $allColorSpaces
+     */
+    private function serializeDeviceNAttributeValue(mixed $value, array $allColorSpaces): string
+    {
+        if ($value instanceof ColorSpace) {
+            return $this->colorSpaceReference(
+                in_array($value->pdfName(), ['DeviceGray', 'DeviceRGB', 'DeviceCMYK'], true)
+                    ? '/' . $value->pdfName()
+                    : $allColorSpaces[spl_object_id($value)]['objNum'],
+            );
+        }
+
+        if ($value instanceof PdfFunction) {
+            return $this->colorSpaceReference($allColorSpaces[spl_object_id($value)]['objNum']);
+        }
+
+        if (is_array($value)) {
+            if (array_is_list($value)) {
+                return '[' . implode(' ', array_map(
+                    fn(mixed $item): string => $this->serializeDeviceNAttributeValue($item, $allColorSpaces),
+                    $value,
+                )) . ']';
+            }
+
+            return $this->serializeDeviceNAttributes($value, $allColorSpaces);
+        }
+
+        if (is_string($value)) {
+            return '/' . self::pdfName($value);
+        }
+        if (is_bool($value)) {
+            return $value ? 'true' : 'false';
+        }
+        if (is_int($value) || is_float($value)) {
+            return (string) $value;
+        }
+
+        throw new PdfException('Unsupported value in DeviceN attributes');
+    }
+
+    private function colorSpaceReference(int|string $reference): string
+    {
+        return is_int($reference) ? $reference . ' 0 R' : $reference;
     }
 
     /**
      * @param SplObjectStorage<object, int> $objectMap
      */
-    private function serializeAnnotation(Annotation $annot, SplObjectStorage $objectMap): string
-    {
+    private function serializeAnnotation(
+        Annotation $annot,
+        SplObjectStorage $objectMap,
+        int $objectNumber,
+        ?EncryptionHandler $encHandler,
+    ): string {
         $rect = $annot->rect()->toPdfArray();
         $s = '<</Type /Annot /Subtype /' . $annot->subtype() . ' /Rect ' . $rect . ' /Border [0 0 0] ';
 
@@ -891,13 +1626,14 @@ final class PdfSerializer
             $target = $annot->target;
 
             if ($target instanceof UriAction) {
-                $s .= '/A <</S /URI /URI ' . self::textString($target->uri) . '>>>>';
+                $s .= '/A <</S /URI /URI '
+                    . $this->encTextString($target->uri, $objectNumber, $encHandler) . '>>';
             } elseif ($target instanceof Destination) {
                 $pageObjNum = $objectMap->contains($target->page)
                     ? $objectMap[$target->page]
                     : 0;
                 $s .= sprintf(
-                    '/Dest [%d 0 R /XYZ %.2F %.2F null]>>',
+                    '/Dest [%d 0 R /XYZ %.2F %.2F null]',
                     $pageObjNum,
                     $target->left ?? 0,
                     $target->top,
@@ -908,15 +1644,80 @@ final class PdfSerializer
                     ? $objectMap[$dest->page]
                     : 0;
                 $s .= sprintf(
-                    '/Dest [%d 0 R /XYZ %.2F %.2F null]>>',
+                    '/Dest [%d 0 R /XYZ %.2F %.2F null]',
                     $pageObjNum,
                     $dest->left ?? 0,
                     $dest->top,
                 );
             }
+        } elseif ($annot instanceof TextAnnotation) {
+            $s .= '/Name /' . self::pdfName($annot->icon->value)
+                . ' /Contents ' . $this->encTextString($annot->contents, $objectNumber, $encHandler)
+                . ' /Open ' . ($annot->open ? 'true' : 'false');
+            $s .= $this->serializeAnnotationColor($annot->color);
+        } elseif ($annot instanceof HighlightAnnotation) {
+            $quadPoints = implode(' ', array_map(
+                static fn(float $point): string => sprintf('%.2F', $point),
+                $annot->quadPoints,
+            ));
+            $s .= '/QuadPoints [' . $quadPoints . ']'
+                . ' /Contents ' . $this->encTextString($annot->contents, $objectNumber, $encHandler);
+            $s .= $this->serializeAnnotationColor($annot->color);
+        } elseif ($annot instanceof FreeTextAnnotation) {
+            $s .= '/Contents ' . $this->encTextString($annot->contents, $objectNumber, $encHandler)
+                . ' /DA ' . $this->encTextString($annot->defaultAppearance, $objectNumber, $encHandler)
+                . ' /Q ' . $annot->alignment->value;
+            $s .= $this->serializeAnnotationColor($annot->color);
+        } elseif ($annot instanceof StampAnnotation) {
+            $s .= '/Name /' . self::pdfName($annot->name)
+                . ' /Contents ' . $this->encTextString($annot->contents, $objectNumber, $encHandler);
+        } elseif ($annot instanceof WidgetAnnotation) {
+            $s .= '/F 4 /FT /Tx /T '
+                . $this->encTextString($annot->fieldName, $objectNumber, $encHandler)
+                . ' /V ' . $this->encTextString($annot->value, $objectNumber, $encHandler)
+                . ' /DA ' . $this->encTextString($annot->defaultAppearance, $objectNumber, $encHandler)
+                . ' /Ff ' . ($annot->readOnly ? '1' : '0');
         }
 
-        return $s;
+        return $s . '>>';
+    }
+
+    private static function pdfName(string $name): string
+    {
+        $encoded = '';
+        for ($i = 0, $length = strlen($name); $i < $length; $i++) {
+            $char = $name[$i];
+            $ord = ord($char);
+            if ($ord <= 32 || $ord >= 127 || str_contains('()<>[]{}/%#', $char)) {
+                $encoded .= sprintf('#%02X', $ord);
+            } else {
+                $encoded .= $char;
+            }
+        }
+
+        return $encoded;
+    }
+
+    private function serializeAnnotationColor(?Color $color): string
+    {
+        if ($color === null) {
+            return '';
+        }
+
+        $components = $color->components();
+        if ($color->colorModel() === ColorModel::Cmyk) {
+            [$c, $m, $y, $k] = $components;
+            $components = [
+                (1 - $c) * (1 - $k),
+                (1 - $m) * (1 - $k),
+                (1 - $y) * (1 - $k),
+            ];
+        }
+
+        return ' /C [' . implode(' ', array_map(
+            static fn(float $component): string => sprintf('%.3F', $component),
+            $components,
+        )) . ']';
     }
 
     /**

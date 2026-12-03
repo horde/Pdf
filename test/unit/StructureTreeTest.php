@@ -9,6 +9,7 @@ use Horde\Pdf\StructureTree;
 use Horde\Pdf\StructureType;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
+
 #[CoversClass(StructureTree::class)]
 class StructureTreeTest extends TestCase
 {
@@ -47,8 +48,8 @@ class StructureTreeTest extends TestCase
         $tree = new StructureTree();
         $tree->add($doc);
 
-        /** @var \SplObjectStorage<Page, int> */
-        $pageMap = new \SplObjectStorage();
+        /** @var SplObjectStorage<Page, int> */
+        $pageMap = new SplObjectStorage();
         $pageMap[$page] = 0;
 
         $parentTree = $tree->buildParentTree($pageMap);

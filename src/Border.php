@@ -33,7 +33,7 @@ final class Border
     }
 
     /**
-     * Parse from the legacy border parameter (0, 1, or string of L/R/T/B).
+     * Parse from the legacy border parameter (0, 1 or string of L/R/T/B).
      */
     public static function fromLegacy(int|string $border): self
     {

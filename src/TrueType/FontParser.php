@@ -225,7 +225,7 @@ final class FontParser
     }
 
     /**
-     * @return array<int, int> codepoint → glyph ID
+     * @return array<int, int> codepoint -> glyph ID
      */
     private static function parseCmap(string $data, array $tableDirectory): array
     {
@@ -330,7 +330,7 @@ final class FontParser
     }
 
     /**
-     * @return array<int, int> glyph ID → advance width
+     * @return array<int, int> glyph ID -> advance width
      */
     private static function parseHmtx(string $data, array $tableDirectory, int $numberOfHMetrics, int $numGlyphs): array
     {

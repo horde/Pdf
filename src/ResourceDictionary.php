@@ -21,6 +21,15 @@ final class ResourceDictionary
     /** @var array<string, ColorSpace> */
     private array $colorSpaces = [];
 
+    /** @var array<string, Shading> */
+    private array $shadings = [];
+
+    /** @var array<string, TilingPattern> */
+    private array $patterns = [];
+
+    /** @var array<string, OptionalContentGroup|OptionalContentMembership> */
+    private array $optionalContent = [];
+
     public function addFont(string $name, Font $font): void
     {
         $this->fonts[$name] = $font;
@@ -44,6 +53,23 @@ final class ResourceDictionary
     public function addColorSpace(string $name, ColorSpace $cs): void
     {
         $this->colorSpaces[$name] = $cs;
+    }
+
+    public function addShading(string $name, Shading $shading): void
+    {
+        $this->shadings[$name] = $shading;
+    }
+
+    public function addPattern(string $name, TilingPattern $pattern): void
+    {
+        $this->patterns[$name] = $pattern;
+    }
+
+    public function addOptionalContent(
+        string $name,
+        OptionalContentGroup|OptionalContentMembership $content,
+    ): void {
+        $this->optionalContent[$name] = $content;
     }
 
     /**
@@ -86,6 +112,30 @@ final class ResourceDictionary
         return $this->colorSpaces;
     }
 
+    /**
+     * @return array<string, Shading>
+     */
+    public function shadings(): array
+    {
+        return $this->shadings;
+    }
+
+    /**
+     * @return array<string, TilingPattern>
+     */
+    public function patterns(): array
+    {
+        return $this->patterns;
+    }
+
+    /**
+     * @return array<string, OptionalContentGroup|OptionalContentMembership>
+     */
+    public function optionalContent(): array
+    {
+        return $this->optionalContent;
+    }
+
     public function merge(self $other): void
     {
         foreach ($other->fonts as $name => $font) {
@@ -117,6 +167,24 @@ final class ResourceDictionary
                 $this->colorSpaces[$name] = $cs;
             }
         }
+
+        foreach ($other->shadings as $name => $shading) {
+            if (!isset($this->shadings[$name])) {
+                $this->shadings[$name] = $shading;
+            }
+        }
+
+        foreach ($other->patterns as $name => $pattern) {
+            if (!isset($this->patterns[$name])) {
+                $this->patterns[$name] = $pattern;
+            }
+        }
+
+        foreach ($other->optionalContent as $name => $content) {
+            if (!isset($this->optionalContent[$name])) {
+                $this->optionalContent[$name] = $content;
+            }
+        }
     }
 
     public function isEmpty(): bool
@@ -125,6 +193,9 @@ final class ResourceDictionary
             && empty($this->images)
             && empty($this->extGraphicsStates)
             && empty($this->forms)
-            && empty($this->colorSpaces);
+            && empty($this->colorSpaces)
+            && empty($this->shadings)
+            && empty($this->patterns)
+            && empty($this->optionalContent);
     }
 }

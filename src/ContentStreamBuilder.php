@@ -26,13 +26,13 @@ final class ContentStreamBuilder
     private int $imageCounter = 0;
     private int $formCounter = 0;
 
-    /** @var array<string, string> pdfName → local name (F1, F2, ...) */
+    /** @var array<string, string> pdfName -> local name (F1, F2, ...) */
     private array $fontNameIndex = [];
 
-    /** @var array<int, string> spl_object_id → local name (I1, I2, ...) */
+    /** @var array<int, string> spl_object_id -> local name (I1, I2, ...) */
     private array $imageNameIndex = [];
 
-    /** @var array<int, string> spl_object_id → local name (X1, X2, ...) */
+    /** @var array<int, string> spl_object_id -> local name (X1, X2, ...) */
     private array $formNameIndex = [];
 
     /** @var array<string, ColorSpace> */
@@ -40,8 +40,32 @@ final class ContentStreamBuilder
 
     private int $colorSpaceCounter = 0;
 
-    /** @var array<int, string> spl_object_id → local name (CS1, CS2, ...) */
+    /** @var array<int, string> spl_object_id -> local name (CS1, CS2, ...) */
     private array $colorSpaceNameIndex = [];
+
+    /** @var array<string, Shading> */
+    private array $shadingMap = [];
+
+    private int $shadingCounter = 0;
+
+    /** @var array<int, string> spl_object_id -> local name (Sh1, Sh2, ...) */
+    private array $shadingNameIndex = [];
+
+    /** @var array<string, TilingPattern> */
+    private array $patternMap = [];
+
+    private int $patternCounter = 0;
+
+    /** @var array<int, string> spl_object_id -> local name (P1, P2, ...) */
+    private array $patternNameIndex = [];
+
+    /** @var array<string, OptionalContentGroup|OptionalContentMembership> */
+    private array $optionalContentMap = [];
+
+    /** @var array<int, string> spl_object_id -> local name (OC1, OC2, ...) */
+    private array $optionalContentNameIndex = [];
+
+    private int $optionalContentCounter = 0;
 
     // --- Graphics state ---
 
@@ -135,6 +159,31 @@ final class ContentStreamBuilder
     {
         $localName = $this->registerColorSpace($color->colorSpace());
         $this->operators[] = $color->toPdfStrokeString($localName);
+        return $this;
+    }
+
+    public function shade(Shading $shading): self
+    {
+        $localName = $this->registerShading($shading);
+        $this->operators[] = sprintf('/%s sh', $localName);
+        return $this;
+    }
+
+    /**
+     * @param array<float> $baseColorComponents
+     */
+    public function setFillPattern(TilingPattern $pattern, array $baseColorComponents = []): self
+    {
+        $this->setPatternColor($pattern, $baseColorComponents, false);
+        return $this;
+    }
+
+    /**
+     * @param array<float> $baseColorComponents
+     */
+    public function setStrokePattern(TilingPattern $pattern, array $baseColorComponents = []): self
+    {
+        $this->setPatternColor($pattern, $baseColorComponents, true);
         return $this;
     }
 
@@ -319,6 +368,20 @@ final class ContentStreamBuilder
         return $this;
     }
 
+    public function beginOptionalContent(
+        OptionalContentGroup|OptionalContentMembership $content,
+    ): self {
+        $localName = $this->registerOptionalContent($content);
+        $this->operators[] = sprintf('/OC /%s BDC', $localName);
+        $this->markedContentDepth++;
+        return $this;
+    }
+
+    public function endOptionalContent(): self
+    {
+        return $this->endMarkedContent();
+    }
+
     // --- Form XObjects ---
 
     public function drawFormXObject(
@@ -370,6 +433,18 @@ final class ContentStreamBuilder
 
         foreach ($this->colorSpaceMap as $localName => $cs) {
             $resources->addColorSpace($localName, $cs);
+        }
+
+        foreach ($this->shadingMap as $localName => $shading) {
+            $resources->addShading($localName, $shading);
+        }
+
+        foreach ($this->patternMap as $localName => $pattern) {
+            $resources->addPattern($localName, $pattern);
+        }
+
+        foreach ($this->optionalContentMap as $localName => $content) {
+            $resources->addOptionalContent($localName, $content);
         }
 
         $operators = implode("\n", $this->operators);
@@ -437,6 +512,93 @@ final class ContentStreamBuilder
         $this->colorSpaceMap[$localName] = $cs;
 
         return $localName;
+    }
+
+    private function registerShading(Shading $shading): string
+    {
+        $id = spl_object_id($shading);
+
+        if (isset($this->shadingNameIndex[$id])) {
+            return $this->shadingNameIndex[$id];
+        }
+
+        $localName = 'Sh' . (++$this->shadingCounter);
+        $this->shadingNameIndex[$id] = $localName;
+        $this->shadingMap[$localName] = $shading;
+
+        return $localName;
+    }
+
+    private function registerPattern(TilingPattern $pattern): string
+    {
+        $id = spl_object_id($pattern);
+
+        if (isset($this->patternNameIndex[$id])) {
+            return $this->patternNameIndex[$id];
+        }
+
+        $localName = 'P' . (++$this->patternCounter);
+        $this->patternNameIndex[$id] = $localName;
+        $this->patternMap[$localName] = $pattern;
+
+        return $localName;
+    }
+
+    private function registerOptionalContent(
+        OptionalContentGroup|OptionalContentMembership $content,
+    ): string {
+        $id = spl_object_id($content);
+
+        if (isset($this->optionalContentNameIndex[$id])) {
+            return $this->optionalContentNameIndex[$id];
+        }
+
+        $localName = 'OC' . (++$this->optionalContentCounter);
+        $this->optionalContentNameIndex[$id] = $localName;
+        $this->optionalContentMap[$localName] = $content;
+
+        return $localName;
+    }
+
+    /**
+     * @param array<float> $baseColorComponents
+     */
+    private function setPatternColor(
+        TilingPattern $pattern,
+        array $baseColorComponents,
+        bool $stroke,
+    ): void {
+        $expectedComponents = $pattern->colorSpace->componentCount();
+        if (count($baseColorComponents) !== $expectedComponents) {
+            throw new PdfException(sprintf(
+                'Pattern requires %d base color component(s), got %d',
+                $expectedComponents,
+                count($baseColorComponents),
+            ));
+        }
+
+        foreach ($baseColorComponents as $component) {
+            if (!is_finite($component)) {
+                throw new PdfException('Pattern color components must be finite');
+            }
+        }
+
+        $colorSpaceName = $this->registerColorSpace($pattern->colorSpace);
+        $patternName = $this->registerPattern($pattern);
+        $operator = $stroke ? 'CS' : 'cs';
+        $paintOperator = $stroke ? 'SCN' : 'scn';
+        $components = $baseColorComponents === []
+            ? ''
+            : implode(' ', array_map(fn(float $v) => sprintf('%.4F', $v), $baseColorComponents)) . ' ';
+
+        $this->operators[] = sprintf(
+            '/%s %s %s/%s %s',
+            $colorSpaceName,
+            $operator,
+            $components,
+            $patternName,
+            $paintOperator,
+        );
     }
 
     private static function escapeString(string $s): string
